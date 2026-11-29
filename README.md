@@ -635,13 +635,16 @@ def boards():
         try:
             b = json.loads(p.read_bytes())
             els = [e for e in b.get("elements") or [] if isinstance(e, dict)]
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, TypeError):  # TypeError：elements 不是清單
             out.append({"id": p.stem, "name": "（讀不了）", "images": 0, "labels": 0, "open": 0, "updated_at": ""})
             continue
+        name, updated = b.get("name", ""), b.get("updated_at", "")
         labels = [e for e in els if e.get("type") == "label"]
-        out.append({"id": p.stem, "name": b.get("name", ""), "images": sum(e.get("type") == "image" for e in els),
+        # name、updated_at 型別不對的當空字串，不然排序和 find() 的比對會整個停掉，連別的 board 都打不開
+        out.append({"id": p.stem, "name": name if isinstance(name, str) else "",
+                    "images": sum(e.get("type") == "image" for e in els),
                     "labels": len(labels), "open": sum(not e.get("replies") for e in labels),
-                    "updated_at": b.get("updated_at", "")})
+                    "updated_at": updated if isinstance(updated, str) else ""})
     return sorted(out, key=lambda b: b["updated_at"], reverse=True)
 
 
