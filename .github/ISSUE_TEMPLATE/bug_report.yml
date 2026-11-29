@@ -57,7 +57,7 @@ body:
     id: error-message
     attributes:
       label: 錯誤訊息原文
-      description: app 跳出的訊息，或程式印出的錯誤，照原文貼，不要改寫
+      description: app 跳出的訊息，或程式印出的錯誤，照原文貼，不要改寫；只把裡面的家目錄路徑改成 `~`，私人檔名改成代稱（repo 是公開的）
       render: text
   - type: textarea
     id: logs
