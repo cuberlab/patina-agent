@@ -589,10 +589,15 @@ def jpeg_size(f):
             return None
         if marker[0] == 0x01 or 0xD0 <= marker[0] <= 0xD8:
             continue
-        data = f.read(struct.unpack(">H", f.read(2))[0] - 2)
+        raw = f.read(2)
+        if len(raw) < 2 or struct.unpack(">H", raw)[0] < 2:
+            return None  # 區段長度含自己的 2 個位元組，更小是壞檔；不擋的話 read(-1) 會讀到檔尾
+        data = f.read(struct.unpack(">H", raw)[0] - 2)
         if marker[0] == 0xE1 and data[:6] == b"Exif\0\0":
             orientation = exif_orientation(data[6:]) or orientation
         elif 0xC0 <= marker[0] <= 0xCF and marker[0] not in (0xC4, 0xC8, 0xCC):
+            if len(data) < 5:
+                return None
             h, w = struct.unpack(">HH", data[1:5])
             size = (w, h)
     return (size[1], size[0]) if orientation >= 5 else size
