@@ -1078,12 +1078,13 @@ find . -type f -not -path './.patina/*' | wc -l                                 
 find . -type f -not -path './.patina/*' \( -iname '*.mov' -o -iname '*.mp4' -o -iname '*.m4v' \) | wc -l   # 影片數
 du -sh .                                                                                   # 總大小
 
-sample Patina 10 -file /tmp/patina-sample.txt > /dev/null
-sed -n '/Sort by top of stack/,/Binary Images/p' /tmp/patina-sample.txt | head -25
-grep -E '\(in Patina' /tmp/patina-sample.txt | sed -E 's/^[ +!:|]*//; s/  \(in .*//' \
-  | awk '{n=$1; $1=""; s[$0]+=n} END {for (k in s) print s[k] k}' | sort -nr | head -25
+f=$(mktemp "${TMPDIR:-/tmp}/patina-sample.XXXXXX") && sample Patina 10 -file "$f" > /dev/null && {
+  sed -n '/Sort by top of stack/,/Binary Images/p' "$f" | head -25
+  grep -E '\(in Patina' "$f" | sed -E 's/^[ +!:|]*//; s/  \(in .*//' \
+    | awk '{n=$1; $1=""; s[$0]+=n} END {for (k in s) print s[k] k}' | sort -nr | head -25
+}
 ```
 
-sample 的兩段輸出只有函式名稱和次數，沒有檔名，整段照原文貼進「卡住時的 sample」。`/tmp/patina-sample.txt` 本身含帳號名稱和路徑，不要整份貼上。
+sample 的兩段輸出只有函式名稱和次數，沒有檔名，整段照原文貼進「卡住時的 sample」。取樣檔（`$f`，每次新開的私人暫存檔）本身含帳號名稱和路徑，不要整份貼上；取樣失敗時兩段都不會跑，不會讀到舊檔。
 
 用 `gh` 開 issue 時，先查有沒有一樣的：`gh issue list --repo cuberlab/patina-agent --search "<關鍵字>"`；沒有再用 `gh issue create --repo cuberlab/patina-agent --label bug` 開，內文照 bug 範本的欄位順序寫。

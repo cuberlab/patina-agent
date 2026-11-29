@@ -76,7 +76,7 @@ body:
     id: sample
     attributes:
       label: 卡住時的 sample（很慢、卡住時填）
-      description: README「很慢、卡住」那兩段指令的輸出，照原文貼。不要貼整份 /tmp/patina-sample.txt（含帳號名稱和路徑）。
+      description: README「很慢、卡住」那兩段指令的輸出，照原文貼。不要貼整份取樣檔（含帳號名稱和路徑）。
       render: text
   - type: textarea
     id: steps
