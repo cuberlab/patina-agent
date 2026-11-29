@@ -106,6 +106,7 @@ Patina 是一個 Mac 圖庫 app，照片、影片和字體可以放在一起整�
 import json
 import os
 import re
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -204,11 +205,14 @@ def problems(meta):
 
 
 def write_json(path, data):
-    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 .json），再改名蓋過去。"""
+    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 .json），再改名蓋過去。
+    暫存檔用隨機檔名獨占建立，不會寫進別人先放好的同名檔案或連結。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    tmp = Path(name)
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        os.fchmod(fd, 0o644)  # mkstemp 建的是 0600，照一般新檔的權限
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
             f.write("\n")
         os.replace(tmp, path)
@@ -481,6 +485,7 @@ import re
 import secrets
 import struct
 import subprocess
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -654,10 +659,14 @@ def board(q):
 
 
 def write_bytes(path, data):
-    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 <id>.json），再改名蓋過去。"""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 <id>.json），再改名蓋過去。
+    暫存檔用隨機檔名獨占建立，不會寫進別人先放好的同名檔案或連結。"""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(name)
     try:
-        tmp.write_bytes(data)
+        os.fchmod(fd, 0o644)  # mkstemp 建的是 0600，照一般新檔的權限
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         os.replace(tmp, path)
     finally:
         if tmp.exists():
