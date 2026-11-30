@@ -104,17 +104,18 @@ Patina 是一個 Mac 圖庫 app，照片、影片和字體可以放在一起整�
 ```python
 """Patina 側檔工具：加標籤、寫描述、網址、評分，改名、搬檔、資料夾改名，檢查格式。"""
 import json
-import os
 import re
-import tempfile
 import time
 import unicodedata
 from pathlib import Path
 
-VAULT = Path("~/Patina").expanduser()  # 圖庫根目錄
+from patina_paths import VaultFiles, parts_of
+
+VAULT = Path("~/Patina").expanduser().resolve(strict=True)  # 圖庫根目錄
 AGENT = "agent"  # 自己的名字，寫進 updated_by
 
-META = VAULT / ".patina" / "meta"
+META = Path(".patina/meta")
+FILES = VaultFiles(VAULT)
 EXTS = {
     "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "tif", "tiff", "bmp", "avif",
     "cr3", "cr2", "arw", "nef", "dng", "raf", "orf", "rw2",
@@ -122,7 +123,7 @@ EXTS = {
     "ttf", "otf", "ttc", "otc", "woff", "woff2",
     "pdf", "svg", "psd", "ai", "eps",
 }
-if not (VAULT / ".patina" / "vault.json").is_file():
+if not FILES.is_file(".patina/vault.json"):
     raise SystemExit(f"{VAULT} 不是 Patina 圖庫（找不到 .patina/vault.json）")
 
 
@@ -145,22 +146,14 @@ def is_media(rel):
 
 def check_name(rel):
     """相對路徑每一段都要是 Patina 會列出的名稱。"""
-    parts = Path(rel).parts
-    if not parts or Path(rel).is_absolute():
-        raise ValueError(f"要寫圖庫相對路徑：{rel!r}")
-    for part in parts:
+    for part in parts_of(rel):
         if ignored(part) or ":" in part:
             raise ValueError(f"Patina 不會列出這個名稱：{rel}")
 
 
 def exact(rel):
     """路徑大小寫要和磁碟上一樣：磁碟不分大小寫，Patina 分。"""
-    d = VAULT
-    for part in Path(rel).parts:
-        if not d.is_dir() or nfc(part) not in {nfc(n) for n in os.listdir(d)}:
-            return False
-        d = d / part
-    return True
+    return FILES.exact(rel)
 
 
 def normalize_tags(tags):
@@ -205,20 +198,9 @@ def problems(meta):
 
 
 def write_json(path, data):
-    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 .json），再改名蓋過去。
-    暫存檔用隨機檔名獨占建立，不會寫進別人先放好的同名檔案或連結。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
-    tmp = Path(name)
-    try:
-        os.fchmod(fd, 0o644)  # mkstemp 建的是 0600，照一般新檔的權限
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    """在同一個已打開的目錄裡原子寫回。"""
+    content = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    FILES.write_bytes(path, content.encode())
 
 
 def edit(rel, add_tags=(), remove_tags=(), tags=None, description=None, url=None, rating=None):
@@ -226,12 +208,11 @@ def edit(rel, add_tags=(), remove_tags=(), tags=None, description=None, url=None
     if any(isinstance(x, str) for x in (add_tags, remove_tags, tags)):
         raise TypeError('標籤要用 list，例如 ["拱門"]')
     check_name(rel)
-    if not (is_media(rel) and exact(rel) and (VAULT / rel).is_file()):
+    if not (is_media(rel) and exact(rel) and FILES.is_file(rel)):
         raise FileNotFoundError(f"圖庫裡沒有這個檔案（大小寫也要一樣）：{rel}")
     path = sidecar(rel)
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            meta = json.load(f)  # JSON 壞掉會丟錯：停下來告訴使用者，不要蓋掉
+    if FILES.stat(path) is not None:
+        meta = json.loads(FILES.read_bytes(path))  # JSON 壞掉會丟錯：停下來告訴使用者，不要蓋掉
         bad = problems(meta)
         if bad:
             raise ValueError(f"側檔格式不對，先告訴使用者：{path}：{'、'.join(bad)}")
@@ -249,8 +230,8 @@ def edit(rel, add_tags=(), remove_tags=(), tags=None, description=None, url=None
             raise ValueError("rating 要是 0 到 5 的整數")
         meta["rating"] = rating
     if not any(meta.get(k) for k in ("description", "tags", "url", "rating")) and meta.get("source") is None:
-        if path.exists():
-            path.unlink()  # 沒有整理資料就不留側檔，和 Patina app 一樣
+        if FILES.stat(path) is not None:
+            FILES.unlink(path)  # 沒有整理資料就不留側檔，和 Patina app 一樣
             prune(path.parent)
         return None
     meta["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -261,8 +242,7 @@ def edit(rel, add_tags=(), remove_tags=(), tags=None, description=None, url=None
 
 def prune(d):
     """刪掉 .patina/meta 底下搬空的資料夾（只刪空的）。"""
-    while d != META and d.is_dir() and not any(d.iterdir()):
-        d.rmdir()
+    while d != META and FILES.remove_empty(d):
         d = d.parent
 
 
@@ -270,19 +250,17 @@ def move(rel, new_rel):
     """改名或搬檔，側檔一起搬。new_rel 是新的相對路徑，副檔名不變；目的資料夾不存在就建。"""
     check_name(rel)
     check_name(new_rel)
-    src, dst = VAULT / rel, VAULT / new_rel
-    if not (exact(rel) and src.is_file()):
+    if not (exact(rel) and FILES.is_file(rel)):
         raise FileNotFoundError(f"圖庫裡沒有這個檔案（大小寫也要一樣）：{rel}")
     if Path(rel).suffix.lower() != Path(new_rel).suffix.lower():
         raise ValueError("副檔名要和原本一樣")
-    if dst.exists() and not os.path.samefile(src, dst):
-        raise FileExistsError(f"已經有 {new_rel}，換個名字")
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    os.rename(src, dst)
     old, new = sidecar(rel), sidecar(new_rel)
-    if old.exists():
-        new.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(old, new)
+    sidecar_exists = FILES.stat(old) is not None
+    if sidecar_exists:
+        FILES.stat(new)
+    FILES.rename(rel, new_rel)
+    if sidecar_exists:
+        FILES.rename(old, new, overwrite=True)
         prune(old.parent)
     return new_rel
 
@@ -291,48 +269,50 @@ def move_folder(rel, new_rel):
     """資料夾改名或搬移，.patina/meta 底下對應的資料夾一起搬。"""
     check_name(rel)
     check_name(new_rel)
-    src, dst = VAULT / rel, VAULT / new_rel
-    if not (exact(rel) and src.is_dir()):
+    if not (exact(rel) and FILES.is_dir(rel)):
         raise FileNotFoundError(f"圖庫裡沒有這個資料夾（大小寫也要一樣）：{rel}")
-    if dst.exists() and not os.path.samefile(src, dst):
-        raise FileExistsError(f"已經有 {new_rel}，換個名字")
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    os.rename(src, dst)
     msrc, mdst = META / rel, META / new_rel
-    if msrc.is_dir():
-        if mdst.exists() and not os.path.samefile(msrc, mdst):
-            # 新位置留有舊的側檔資料夾：逐份搬過去，同名的蓋掉，和 Patina app 一樣
-            for f in sorted(msrc.rglob("*.json")):
-                t = mdst / f.relative_to(msrc)
-                t.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(f, t)
-            for d in sorted((d for d in msrc.rglob("*") if d.is_dir()), reverse=True):
-                prune(d)
-            prune(msrc)
-        else:
-            mdst.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(msrc, mdst)
-            prune(msrc.parent)
+    has_metadata = FILES.is_dir(msrc)
+    merge = has_metadata and FILES.stat(mdst) is not None and not FILES.same(msrc, mdst)
+    entries = list(FILES.descendants(msrc)) if merge else []
+    for path, is_dir, is_link in entries:
+        if is_link:
+            raise ValueError(f"側檔目錄有符號連結：{path}")
+        if not is_dir and path.suffix == ".json":
+            FILES.stat(mdst / path.relative_to(msrc))
+    FILES.rename(rel, new_rel)
+    if merge:
+        for path, is_dir, _ in sorted(entries):
+            if not is_dir and path.suffix == ".json":
+                FILES.rename(path, mdst / path.relative_to(msrc), overwrite=True)
+        for path, is_dir, _ in sorted(entries, reverse=True):
+            if is_dir:
+                prune(path)
+        prune(msrc)
+    elif has_metadata:
+        FILES.rename(msrc, mdst)
+        prune(msrc.parent)
     return new_rel
 
 
 def check():
     """每份側檔讀一次並檢查格式，列出找不到檔案的側檔與衝突副本。印「沒有問題」才算完成。"""
     files, conflicts, bad, orphans = set(), [], [], []
-    for d, dirs, names in os.walk(VAULT):
-        here = Path(d).relative_to(VAULT)
-        conflicts += [(here / n).as_posix() for n in dirs + names if ".sync-conflict-" in n]
-        dirs[:] = [n for n in dirs if not ignored(n)]
-        files.update(nfc((here / n).as_posix()) for n in names
-                     if not ignored(n) and is_media(n) and not os.path.islink(os.path.join(d, n)))
-    conflicts += [p.relative_to(VAULT).as_posix() for p in (VAULT / ".patina").rglob("*.sync-conflict-*")]
-    for f in sorted(META.rglob("*.json")):
-        if ".sync-conflict-" in f.name:
+    for path, is_dir, is_link in FILES.descendants(skip_dir=ignored):
+        if ".sync-conflict-" in path.name:
+            conflicts.append(path.as_posix())
+        if not is_dir and not is_link and not ignored(path.name) and is_media(path):
+            files.add(nfc(path.as_posix()))
+    patina = Path(".patina")
+    for path, is_dir, is_link in sorted(FILES.descendants(patina)):
+        if ".sync-conflict-" in path.name:
+            conflicts.append(path.as_posix())
+        if is_dir or path.suffix != ".json" or META not in path.parents or ".sync-conflict-" in path.name:
             continue
-        shown = f.relative_to(VAULT).as_posix()
+        f = path
+        shown = f.as_posix()
         try:
-            with open(f, encoding="utf-8") as fh:
-                found = problems(json.load(fh))
+            found = problems(json.loads(FILES.read_bytes(f)))
         except (OSError, ValueError) as e:
             found = [f"讀不了（{e}）"]
         if found:
@@ -350,7 +330,7 @@ def check():
     return ok
 ```
 
-在放 `patina_meta.py` 的資料夾執行，路徑都寫圖庫相對路徑：
+把 `patina_paths.py` 放在 `patina_meta.py` 旁邊，再從該資料夾執行，路徑都寫圖庫相對路徑：
 
 ```sh
 python3 - <<'EOF'
@@ -376,7 +356,7 @@ EOF
 - **描述、網址**：去頭尾空白。
 - **評分**：0 到 5 的整數，0 是沒評分。
 - **全部空了**：描述、標籤、網址、評分都是空的，而且沒有 `source`，就刪掉側檔（app 也這樣做）；有 `source` 就留著，寫回空的欄位。
-- **原子寫入**：暫存檔放在側檔同一個資料夾，名稱以 `.tmp` 結尾（Patina 只讀 `.json` 結尾的側檔），寫完用 `os.replace` 改名蓋過去，等於 `mv`。
+- **原子寫入**：用側檔工具從圖庫開啟目錄，暫存檔與改名都透過同一個目錄描述符。工具不跟隨圖庫內的符號連結。
 - **`updated_by`、`updated_at`**：`updated_by` 寫自己的名字；`updated_at` 寫 UTC 的 `YYYY-MM-DDTHH:MM:SSZ`，例如 `2026-11-04T08:00:00Z`。
 
 ## 改名、搬檔、資料夾改名
@@ -494,15 +474,16 @@ import time
 import unicodedata
 from pathlib import Path
 
-from patina_paths import open_regular, parts_of
+from patina_paths import VaultFiles, directory, open_regular, parts_of
 
-VAULT = Path("~/Patina").expanduser()  # 圖庫根目錄
+VAULT = Path("~/Patina").expanduser().resolve(strict=True)  # 圖庫根目錄
 AGENT = "agent"  # 自己的名字，寫進 updated_by、標籤的 by、回覆的 by
 
-PATINA = VAULT / ".patina"
+PATINA = Path(".patina")
 BOARDS = PATINA / "boards"
+FILES = VaultFiles(VAULT)
 COLORS = ("blue", "orange", "gray", "white")
-if not (PATINA / "vault.json").is_file():
+if not FILES.is_file(PATINA / "vault.json"):
     raise SystemExit(f"{VAULT} 不是 Patina 圖庫（找不到 .patina/vault.json）")
 
 
@@ -540,13 +521,10 @@ def encode(b):
 
 def exact(rel):
     """路徑大小寫要和磁碟上一樣：磁碟不分大小寫，Patina 分。"""
-    d = VAULT
-    for part in Path(rel).parts:
-        nfc = unicodedata.normalize("NFC", part)
-        if not d.is_dir() or nfc not in {unicodedata.normalize("NFC", n) for n in os.listdir(d)}:
-            return False
-        d = d / part
-    return True
+    try:
+        return FILES.exact(rel) and FILES.is_file(rel)
+    except (OSError, ValueError):
+        return False
 
 
 IMAGEIO_JS = """ObjC.import("ImageIO")
@@ -650,14 +628,21 @@ def fingerprint(rel):
     return {"sha256_edges": h.hexdigest(), "size": size}
 
 
+def board_paths():
+    if FILES.is_dir(BOARDS):
+        return sorted(BOARDS / name for name, is_dir, _ in FILES.entries(BOARDS) if not is_dir
+                      and re.fullmatch(r"b[0-9a-f]{12}\.json", name))
+    return []
+
+
 def boards():
     """列出 boards：id、名稱、幾張圖、標籤數、沒回覆的標籤數、修改時間，新的在前。讀不了的 name 是「（讀不了）」。"""
     out = []
-    for p in sorted(BOARDS.glob("*.json")) if BOARDS.is_dir() else []:
+    for p in board_paths():
         if not re.fullmatch(r"b[0-9a-f]{12}\.json", p.name):
             continue  # 衝突副本這類不是 board 的檔
         try:
-            b = json.loads(p.read_bytes())
+            b = json.loads(FILES.read_bytes(p))
             els = [e for e in b.get("elements") or [] if isinstance(e, dict)]
         except (OSError, ValueError, AttributeError, TypeError):  # TypeError：elements 不是清單
             out.append({"id": p.stem, "name": "（讀不了）", "images": 0, "labels": 0, "open": 0, "updated_at": ""})
@@ -687,22 +672,7 @@ def find(q):
 
 def board(q):
     """讀一個 board，回傳整份 JSON（dict）。"""
-    return json.loads((BOARDS / f"{find(q)}.json").read_bytes())
-
-
-def write_bytes(path, data):
-    """原子寫入：同一個資料夾先寫 .tmp 暫存檔（Patina 只讀 <id>.json），再改名蓋過去。
-    暫存檔用隨機檔名獨占建立，不會寫進別人先放好的同名檔案或連結。"""
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(name)
-    try:
-        os.fchmod(fd, 0o644)  # mkstemp 建的是 0600，照一般新檔的權限
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    return json.loads(FILES.read_bytes(BOARDS / f"{find(q)}.json"))
 
 
 def update(q, change):
@@ -710,11 +680,10 @@ def update(q, change):
     整段拿著 .patina/ 資料夾的鎖（Patina app 和 CLI 寫 board 也拿這把）；寫回前再讀一次，
     和讀進來的不一樣（Syncthing 或別的程式剛寫過）就重讀重做，最多 3 次。內容沒變就不寫。"""
     path = BOARDS / f"{find(q)}.json"
-    fd = os.open(PATINA, os.O_RDONLY)
-    try:
+    with directory(VAULT, parts_of(PATINA)) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
         for _ in range(3):
-            original = path.read_bytes()
+            original = FILES.read_bytes(path)
             b = json.loads(original)  # JSON 壞掉會丟錯：停下來告訴使用者，不要蓋掉
             fmt = b.get("format") if isinstance(b, dict) else None
             if type(fmt) not in (int, float) or fmt != 1:
@@ -729,12 +698,10 @@ def update(q, change):
             if b == before:
                 return result
             b["updated_at"], b["updated_by"] = now(), AGENT
-            if path.read_bytes() == original:
-                write_bytes(path, encode(b))
+            if FILES.read_bytes(path) == original:
+                FILES.write_bytes(path, encode(b))
                 return result
         raise RuntimeError(f"board 一直在被別人改，沒寫進去，等一下再試：{path.name}")
-    finally:
-        os.close(fd)  # 關掉就放開鎖
 
 
 def element(b, eid):
@@ -816,7 +783,7 @@ def reply(q, n, status, text):
 
 def add_image(q, rel, at=None, width=None):
     """放圖庫裡的圖，只記參照。at=(x, y) 是 world 的左上角，沒給就接在最後一張圖右邊（空 40）；沒給 width 時高 320。"""
-    if not (exact(rel) and (VAULT / rel).is_file()):
+    if not exact(rel):
         raise FileNotFoundError(f"圖庫裡沒有這個檔案（大小寫也要一樣）：{rel}")
     size = image_size(rel)
     if not size:
@@ -930,13 +897,13 @@ def remove(q, *ids):
 def check_boards():
     """每個 board 讀一次並檢查格式。印「沒有問題」才算完成；圖檔不見、綁的元素不在只是提醒。"""
     bad, reminders = [], []
-    files = sorted(BOARDS.glob("*.json")) if BOARDS.is_dir() else []
+    files = board_paths()
     for p in files:
         if not re.fullmatch(r"b[0-9a-f]{12}\.json", p.name):
             continue
-        shown = p.relative_to(VAULT).as_posix()
+        shown = p.as_posix()
         try:
-            b = json.loads(p.read_bytes())
+            b = json.loads(FILES.read_bytes(p))
         except (OSError, ValueError) as e:
             bad.append(f"{shown}：讀不了（{e}）")
             continue
@@ -956,7 +923,7 @@ def check_boards():
         if len(nums) != len(set(nums)):
             reminders.append(f"{shown}：標籤編號重複（同步衝突合併時 Patina 會重新編號）")
         for e in els:
-            if e.get("type") == "image" and not (e.get("path") and exact(e["path"]) and (VAULT / e["path"]).is_file()):
+            if e.get("type") == "image" and not (e.get("path") and exact(e["path"])):
                 reminders.append(f"{shown}：{e.get('id')} 的圖不在圖庫裡：{e.get('path')}")
             if e.get("on") and e["on"] not in ids:
                 reminders.append(f"{shown}：{e.get('id')} 綁的元素不在了：{e['on']}")
