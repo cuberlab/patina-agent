@@ -464,6 +464,7 @@ Patina 0.3.0 起，每個圖庫可以有好幾個 board：一張無限大的畫�
 | `boards()` | 列出 boards：id、名稱、圖數、標籤數、沒回覆的標籤數（`open`）、修改時間 |
 | `board(q)` | 讀一個 board，回傳整份 JSON。`q` 是 id 或名稱（名稱完全一樣的優先，不然要剛好對到一個） |
 | `notes(q)` | 沒回覆的標籤：編號、文字、誰、在哪張圖、原圖像素位置 `px`；`all=True` 全部 |
+| `copy_image_for_review(rel, scratch)` | 從圖庫讀取已核對的圖片，將副本寫到本機暫存資料夾供檢視 |
 | `reply(q, n, status, text)` | 回覆標籤 `#n`，`status` 是 `done`、`skip`、`note` |
 | `add_image(q, rel)` | 放圖庫裡的圖；沒給位置就接在最後一張圖右邊 |
 | `add_text(q, text)` | 加文字；沒給位置就放在圖和文字下面 |
@@ -471,6 +472,8 @@ Patina 0.3.0 起，每個圖庫可以有好幾個 board：一張無限大的畫�
 | `add_line(q, image_id, [(x, y), …])` | 在圖上畫線，點是原圖像素；`arrow=True` 加箭頭 |
 | `remove(q, element_id, …)` | 從 board 拿掉元素，留墓碑；檔案留在圖庫 |
 | `check_boards()` | 每個 board 讀一次並檢查格式，印「沒有問題」才算完成 |
+
+把 repo 的 `patina_paths.py` 放在 `patina_board.py` 旁邊。
 
 改 board 的函式都經過 `update()`：拿鎖、讀、改、寫回前比對、整份原子寫入，照「Board 守則」。
 
@@ -483,12 +486,15 @@ import json
 import os
 import re
 import secrets
+import shutil
 import struct
 import subprocess
 import tempfile
 import time
 import unicodedata
 from pathlib import Path
+
+from patina_paths import open_regular, parts_of
 
 VAULT = Path("~/Patina").expanduser()  # 圖庫根目錄
 AGENT = "agent"  # 自己的名字，寫進 updated_by、標籤的 by、回覆的 by
@@ -551,12 +557,24 @@ function run(argv) {
 }"""
 
 
+def copy_image_for_review(rel, scratch):
+    """只從圖庫裡已開啟的普通檔讀圖，回傳暫存副本的路徑。"""
+    suffix = Path(parts_of(rel)[-1]).suffix
+    with open_regular(VAULT, rel) as source:
+        with tempfile.NamedTemporaryFile(dir=scratch, suffix=suffix, delete=False) as copy:
+            try:
+                shutil.copyfileobj(source, copy)
+            except BaseException:
+                Path(copy.name).unlink()
+                raise
+            return Path(copy.name)
+
+
 def image_size(rel):
     """原圖的像素寬高（照 EXIF 方向轉正），和 Patina 一樣。讀不到回 None。
-    JPEG、PNG、GIF 自己讀；其他格式（HEIC、TIFF、RAW…）用 macOS 內建的 osascript 叫 ImageIO，Patina 也用它。"""
-    path = VAULT / rel
+    JPEG、PNG、GIF 自己讀；其他格式用 ImageIO 讀同一個已開啟來源的暫存副本。"""
     try:
-        with open(path, "rb") as f:
+        with open_regular(VAULT, rel) as f:
             head = f.read(26)
             if head[:8] == b"\x89PNG\r\n\x1a\n":
                 return struct.unpack(">II", head[16:24])
@@ -567,11 +585,17 @@ def image_size(rel):
                 size = jpeg_size(f)
                 if size:
                     return size
-        out = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, str(path)],
-                             capture_output=True, text=True).stdout.split()
-    except (OSError, struct.error):
+            f.seek(0)
+            with tempfile.TemporaryDirectory(prefix="patina-image-") as scratch:
+                copy = Path(scratch) / ("image" + Path(rel).suffix)
+                with copy.open("xb") as out:
+                    shutil.copyfileobj(f, out)
+                result = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, str(copy)],
+                                        capture_output=True, text=True, timeout=30)
+    except (OSError, ValueError, struct.error, subprocess.TimeoutExpired):
         return None
-    if len(out) != 3 or not all(x.isdigit() for x in out):
+    out = result.stdout.split()
+    if result.returncode or len(out) != 3 or not all(x.isdigit() for x in out):
         return None
     w, h, orientation = map(int, out)
     return (h, w) if orientation >= 5 else (w, h)
@@ -615,10 +639,10 @@ def exif_orientation(tiff):
 
 def fingerprint(rel):
     """Patina 認檔用的指紋：檔案大小，加上頭尾各 64 KB 的 SHA-256。檔案在 Finder 搬走時 Patina 靠它接回。"""
-    path, chunk = VAULT / rel, 64 * 1024
-    size = path.stat().st_size
+    chunk = 64 * 1024
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with open_regular(VAULT, rel) as f:
+        size = os.fstat(f.fileno()).st_size
         h.update(f.read(chunk))
         if size > chunk:
             f.seek(max(chunk, size - chunk))
@@ -968,7 +992,7 @@ EOF
 
 1. 使用者在 board 的圖上加了標籤，例如「拱的比例」「這盞燈太亮」。
 2. `boards()` 看哪個 board 有沒回覆的標籤（`open`），`notes(<board>)` 列出來：編號、文字、誰標的、在哪張圖（`path`）、位置（`px`，原圖像素，是泡泡的左上角；沒綁在圖上的標籤 `px` 是 `None`，看 `world`）。
-3. 看那張圖：直接讀圖庫裡的檔案 `~/Patina/<path>`，標籤指的是原圖像素 `px` 附近。不要拿 board 上的 `w`、`h` 換算。
+3. 看那張圖：用 `copy_image_for_review(path, scratch)` 將圖複製到本輪專用暫存資料夾，再開副本查看原圖像素 `px` 附近。無法從圖庫安全讀取時跳過這個圖並說明原因。看完清掉副本。
 4. 做事：例如用側檔工具的 `edit()` 加標籤、寫描述，或在圖上用 `add_line()`、`add_label()` 指出位置。不改照片本身。
 5. 回覆每個處理過的標籤：做了寫 `done`，沒做寫 `skip` 加原因，只是回答問題寫 `note`。回覆寫了就不會再出現在 `notes()`。
 6. 跑 `check_boards()`（改了側檔也跑 `check()`），印「沒有問題」才算完成。告訴使用者回覆了哪幾個標籤。

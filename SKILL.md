@@ -29,10 +29,10 @@ description: >
 
 ## Boards
 
-board 是 `.patina/boards/<id>.json`，一個 board 一個檔，放圖、文字、線、標籤。把 README「Board 工具」那段存成 `patina_board.py`，改 `VAULT`、`AGENT`。
+board 是 `.patina/boards/<id>.json`，一個 board 一個檔，放圖、文字、線、標籤。把 README「Board 工具」那段存成 `patina_board.py`，放上同 repo 的 `patina_paths.py`，改 `VAULT`、`AGENT`。
 
 1. 使用者在 board 上標了東西：`notes(<board>)` 列沒回覆的標籤（編號、文字、誰、哪張圖、`px` 原圖像素）。
-2. 直接讀圖庫裡的那張圖看標籤指的地方（`px` 是原圖像素，不是 board 上的大小），做事。
+2. 用 `copy_image_for_review(path, scratch)` 取本輪暫存副本，只開副本查看標籤的原圖像素 `px`。無法從圖庫讀取就跳過並說明，看完清掉副本。
 3. `reply(<board>, n, "done"|"skip"|"note", "…")` 回覆每個處理過的標籤。
 4. 要指給使用者看：`add_line()`、`add_label()`（座標是原圖像素）；也可以 `add_image()`、`add_text()`。
 5. 守則：只經過 `update()` 寫（拿 `.patina/` 的鎖、寫前比對、被改過就重做、整份原子寫入）；不認得的欄位和元素原樣留著；改了元素就更新它和 board 的 `updated_at`／`updated_by`，回覆不動標籤的 `updated_at`；標籤編號不重用；拿掉元素用 `remove()` 留墓碑；`format` 不是 1 不寫；刪 board 請使用者在 app 裡做。
