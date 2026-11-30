@@ -54,7 +54,7 @@ board 是 `.patina/boards/<id>.json`，一個 board 一個檔，放圖、文字�
 使用者要讓 iPhone 的 Patina 同步 Mac 的圖庫時，照 README「iPhone 配對」：
 
 1. 產生 Mac 的 Syncthing 裝置 ID 的 QR 給使用者看（QR 內容就是裝置 ID）。
-2. 手機掃完，`syncthing cli show pending devices` 確認是使用者的手機，再加裝置、把圖庫資料夾分享給它。
+2. 從正在配對的 iPhone 取得完整裝置 ID，與 `syncthing cli show pending devices` 逐段核對。核對成功才加入裝置，只分享使用者指定的圖庫。無法驗證 ID 或圖庫就停止。
 3. 告訴使用者在手機上勾要放的圖庫。
 
 ## 回報 bug

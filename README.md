@@ -1030,6 +1030,8 @@ syncthing cli config gui apikey get | sed 's/^/X-API-Key: /' \
 
 ### 3. Mac 接受手機、分享圖庫
 
+從正在配對的 iPhone 畫面「改用這支手機的 ID」取得完整 Syncthing 裝置 ID（可按「複製 ID」）。在 Mac 列出待接受的裝置，逐段核對 ID。使用者指定的圖庫路徑也要核對到正確的資料夾 ID，再執行加入與共用。缺少可信的手機 ID、ID 不相符或圖庫不明確就停止。
+
 ```sh
 syncthing cli show pending devices        # 等待加入的裝置：手機的 ID 和名稱
 syncthing cli config devices add --device-id <手機 ID> --name "<手機名稱>"
@@ -1037,8 +1039,8 @@ for f in $(syncthing cli config folders list); do echo "$f  $(syncthing cli conf
 syncthing cli config folders <資料夾 ID> devices add --device-id <手機 ID>
 ```
 
-- pending 裡的名稱要是使用者的手機才加；看不出來就問使用者。
-- 網頁介面也可以：跳出「新裝置」→ 加入裝置 → 在圖庫資料夾的「共用」勾這支手機。
+- 待接受清單的名稱由對方裝置提供，只供顯示。加入裝置和分享圖庫兩步都使用剛核對的完整 ID。
+- 用網頁介面時也先核對「新裝置」的完整 ID，加入後只在指定圖庫的「共用」勾同一個 ID。
 - 手機上刪掉的檔案 Mac 會跟著刪。建議 Mac 這邊的圖庫資料夾開「垃圾桶」版本保留，刪錯可以從 `.stversions` 救回：`syncthing cli config folders <資料夾 ID> versioning type set trashcan`。
 
 ### 4. 手機選圖庫
