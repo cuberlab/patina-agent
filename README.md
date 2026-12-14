@@ -313,7 +313,7 @@ def check():
         shown = f.as_posix()
         try:
             found = problems(json.loads(FILES.read_bytes(f)))
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             found = [f"讀不了（{e}）"]
         if found:
             bad.append(f"{shown}：{'、'.join(found)}")
@@ -466,7 +466,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -535,22 +534,65 @@ function run(argv) {
 }"""
 
 
-def copy_image_for_review(rel, scratch):
-    """只從圖庫裡已開啟的普通檔讀圖，回傳暫存副本的路徑。"""
+REVIEW_COPY_PREFIX = "patina-review-"
+MAX_REVIEW_IMAGE_BYTES = 256 * 1024 * 1024
+MAX_REVIEW_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_REVIEW_FILES = 32
+
+
+def copy_image_for_review(rel, scratch, *, max_bytes=MAX_REVIEW_IMAGE_BYTES,
+                          max_total_bytes=MAX_REVIEW_TOTAL_BYTES, max_files=MAX_REVIEW_FILES):
+    """只從圖庫裡已開啟的普通檔讀圖，依單檔與暫存上限寫出暫存副本並回傳路徑。"""
     suffix = Path(parts_of(rel)[-1]).suffix
+    if any(type(v) is not int or v <= 0 for v in (max_bytes, max_total_bytes, max_files)):
+        raise ValueError("暫存上限必須是正整數")
     with open_regular(VAULT, rel) as source:
-        with tempfile.NamedTemporaryFile(dir=scratch, suffix=suffix, delete=False) as copy:
-            try:
-                shutil.copyfileobj(source, copy)
-            except BaseException:
-                Path(copy.name).unlink()
-                raise
-            return Path(copy.name)
+        existing_files = 0
+        existing_bytes = 0
+        with os.scandir(scratch) as entries:
+            for entry in entries:
+                if not entry.name.startswith(REVIEW_COPY_PREFIX):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        existing_files += 1
+                        existing_bytes += entry.stat(follow_symlinks=False).st_size
+                except FileNotFoundError:
+                    continue
+        if existing_files >= max_files:
+            raise ValueError(f"暫存資料夾已有 {existing_files} 份檢視副本（上限 {max_files}），請先清理")
+        remaining = max_total_bytes - existing_bytes
+        limit = min(max_bytes, remaining)
+        size = os.fstat(source.fileno()).st_size
+        if size > max_bytes:
+            raise ValueError(f"圖片大小 {size} 位元組超過單檔上限 {max_bytes}：{rel}")
+        if size > remaining:
+            raise ValueError(f"暫存資料夾剩餘額度不足（需要 {size}、剩餘 {max(remaining, 0)} 位元組）：{rel}")
+        copied = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=scratch, prefix=REVIEW_COPY_PREFIX, suffix=suffix, delete=False
+            ) as out:
+                copied = Path(out.name)
+                written = 0
+                while True:
+                    chunk = source.read(min(64 * 1024, limit - written + 1))
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > limit:
+                        raise ValueError(f"圖片大小超過暫存上限 {limit} 位元組：{rel}")
+                    out.write(chunk)
+            return copied
+        except BaseException:
+            if copied is not None:
+                copied.unlink(missing_ok=True)
+            raise
 
 
 def image_size(rel):
     """原圖的像素寬高（照 EXIF 方向轉正），和 Patina 一樣。讀不到回 None。
-    JPEG、PNG、GIF 自己讀；其他格式用 ImageIO 讀同一個已開啟來源的暫存副本。"""
+    JPEG、PNG、GIF 自己讀；其他格式用 ImageIO 直接從同一個已開啟描述符讀，不複製暫存檔。"""
     try:
         with open_regular(VAULT, rel) as f:
             head = f.read(26)
@@ -563,13 +605,9 @@ def image_size(rel):
                 size = jpeg_size(f)
                 if size:
                     return size
-            f.seek(0)
-            with tempfile.TemporaryDirectory(prefix="patina-image-") as scratch:
-                copy = Path(scratch) / ("image" + Path(rel).suffix)
-                with copy.open("xb") as out:
-                    shutil.copyfileobj(f, out)
-                result = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, str(copy)],
-                                        capture_output=True, text=True, timeout=30)
+            os.lseek(f.fileno(), 0, os.SEEK_SET)
+            result = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, "/dev/fd/0"],
+                                    stdin=f, capture_output=True, text=True, timeout=30)
     except (OSError, ValueError, struct.error, subprocess.TimeoutExpired):
         return None
     out = result.stdout.split()
@@ -644,7 +682,7 @@ def boards():
         try:
             b = json.loads(FILES.read_bytes(p))
             els = [e for e in b.get("elements") or [] if isinstance(e, dict)]
-        except (OSError, ValueError, AttributeError, TypeError):  # TypeError：elements 不是清單
+        except (OSError, ValueError, AttributeError, TypeError, RecursionError):  # TypeError：elements 不是清單
             out.append({"id": p.stem, "name": "（讀不了）", "images": 0, "labels": 0, "open": 0, "updated_at": ""})
             continue
         name, updated = b.get("name", ""), b.get("updated_at", "")
@@ -659,6 +697,8 @@ def boards():
 
 def find(q):
     """board 的 id 或名稱 → id。名稱完全一樣的優先，不然要剛好對到一個（不分大小寫）。"""
+    if isinstance(q, str) and re.fullmatch(r"b[0-9a-f]{12}", q) and exact(BOARDS / f"{q}.json"):
+        return q
     bs = boards()
     for match in (lambda b: b["id"] == q, lambda b: b["name"].casefold() == q.casefold(),
                   lambda b: q.casefold() in b["name"].casefold() or b["id"].startswith(q)):
@@ -741,6 +781,7 @@ def notes(q, all=False):
     """沒回覆的標籤（all=True 全部），編號小的在前。綁在圖上的位置換成那張原圖的像素 px=(x, y)，沒綁圖的是 world。"""
     b = board(q)
     b.setdefault("elements", [])
+    sizes = {}
     out = []
     for l in labels(b):
         if l.get("replies") and not all:
@@ -753,10 +794,14 @@ def notes(q, all=False):
         except ValueError:
             img = "broken"  # 綁的元素不在了：位置不明
         if isinstance(img, dict):
-            note["image"], note["path"] = img.get("id"), img.get("path")
-            size = image_size(img.get("path") or "")
-            if size:
-                note["px"] = (num(x * size[0]), num(y * size[1]))
+            path = img.get("path")
+            note["image"], note["path"] = img.get("id"), path
+            if isinstance(path, str) and path:
+                if path not in sizes:
+                    sizes[path] = image_size(path)
+                size = sizes[path]
+                if size:
+                    note["px"] = (num(x * size[0]), num(y * size[1]))
         elif img is None:
             note["world"] = (x, y)
         out.append(note)
@@ -904,7 +949,7 @@ def check_boards():
         shown = p.as_posix()
         try:
             b = json.loads(FILES.read_bytes(p))
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             bad.append(f"{shown}：讀不了（{e}）")
             continue
         if not isinstance(b, dict):

@@ -1,9 +1,14 @@
 """Run the published Board helper against a disposable vault."""
+import io
 import json
+import os
 import struct
+import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,3 +99,138 @@ class BoardImageBoundaryTests(unittest.TestCase):
             metadata["move"]("photo.jpg", "mirror/photo.jpg")
         self.assertEqual(photo.read_bytes(), b"image")
         self.assertTrue(metadata["check"]())
+
+    def test_image_size_fallback_reads_descriptor_without_staging_and_notes_caches_lookups(self):
+        photos = self.vault / "photos"
+        photos.mkdir()
+        bmp = (
+            b"BM" + struct.pack("<IHHI", 78, 0, 0, 54)
+            + struct.pack("<IIIHHIIIIII", 40, 4, 6, 1, 24, 0, 0, 0, 0, 0, 0)
+            + b"\x00" * 24
+        )
+        (photos / "sample.bmp").write_bytes(bmp)
+        boards_dir = self.vault / ".patina/boards"
+        boards_dir.mkdir()
+        (boards_dir / "b123456789abc.json").write_text(json.dumps({
+            "format": 1,
+            "id": "b123456789abc",
+            "name": "Demo",
+            "elements": [
+                {"id": "e000000000001", "type": "image", "path": "photos/sample.bmp", "x": 0, "y": 0, "w": 40, "h": 60, "z": 1},
+                {"id": "e000000000002", "type": "label", "n": 1, "on": "e000000000001", "x": 0.5, "y": 0.5, "text": "one", "z": 2, "replies": []},
+                {"id": "e000000000003", "type": "label", "n": 2, "on": "e000000000001", "x": 0.25, "y": 0.5, "text": "two", "z": 3, "replies": []},
+            ],
+            "removed": [],
+        }))
+        real_run = subprocess.run
+        calls = []
+
+        def tracked_run(cmd, *args, **kwargs):
+            stdin_file = kwargs.get("stdin")
+            offset = os.lseek(stdin_file.fileno(), 0, os.SEEK_CUR) if stdin_file is not None else None
+            calls.append((cmd, kwargs, offset))
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(self.board["tempfile"], "TemporaryDirectory", side_effect=AssertionError("must not stage temp dir")), \
+             mock.patch.object(self.board["subprocess"], "run", side_effect=tracked_run):
+            result = self.board["notes"]("b123456789abc")
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][-1], "/dev/fd/0")
+        self.assertIsNotNone(calls[0][1].get("stdin"))
+        self.assertEqual(calls[0][2], 0)
+        self.assertEqual([n["px"] for n in result], [(2, 3), (1, 3)])
+
+    def test_deeply_nested_malformed_board_does_not_block_other_boards(self):
+        boards_dir = self.vault / ".patina/boards"
+        boards_dir.mkdir()
+        (boards_dir / "b111111111111.json").write_text(json.dumps({
+            "format": 1, "id": "b111111111111", "name": "Good", "elements": [], "removed": [],
+        }))
+        nested = "[" * 2000 + "]" * 2000
+        (boards_dir / "b222222222222.json").write_text(nested)
+
+        real_loads = json.loads
+
+        def loads_with_recursion_error(data, *args, **kwargs):
+            text = data.decode() if isinstance(data, (bytes, bytearray)) else data
+            if text == nested:
+                raise RecursionError("maximum recursion depth exceeded")
+            return real_loads(data, *args, **kwargs)
+
+        with mock.patch.object(self.board["json"], "loads", side_effect=loads_with_recursion_error):
+            listed = {entry["id"]: entry["name"] for entry in self.board["boards"]()}
+            self.assertEqual(listed, {"b111111111111": "Good", "b222222222222": "（讀不了）"})
+            self.assertEqual(self.board["board"]("Good")["id"], "b111111111111")
+            self.assertFalse(self.board["check_boards"]())
+
+        original_boards = self.board["boards"]
+        self.board["boards"] = lambda: (_ for _ in ()).throw(AssertionError("exact id lookup must not scan all boards"))
+        try:
+            self.assertEqual(self.board["find"]("b111111111111"), "b111111111111")
+            self.assertEqual(self.board["board"]("b111111111111")["name"], "Good")
+        finally:
+            self.board["boards"] = original_boards
+
+    def test_review_copy_enforces_limits_and_cleans_up_on_close_failure(self):
+        photos = self.vault / "photos"
+        photos.mkdir()
+        (photos / "a.png").write_bytes(b"a" * 60)
+        (photos / "b.png").write_bytes(b"b" * 60)
+
+        scratch = self.root / "review-scratch"
+        scratch.mkdir()
+        with self.assertRaises(ValueError):
+            self.board["copy_image_for_review"]("photos/a.png", scratch, max_bytes=50)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+        first = self.board["copy_image_for_review"]("photos/a.png", scratch, max_bytes=100, max_total_bytes=100)
+        self.assertEqual(first.read_bytes(), b"a" * 60)
+        with self.assertRaises(ValueError):
+            self.board["copy_image_for_review"]("photos/b.png", scratch, max_bytes=100, max_total_bytes=100)
+        self.assertEqual(list(scratch.iterdir()), [first])
+
+        with self.assertRaises(ValueError):
+            self.board["copy_image_for_review"]("photos/b.png", scratch, max_bytes=100, max_total_bytes=500, max_files=1)
+        self.assertEqual(list(scratch.iterdir()), [first])
+
+        first.unlink()
+        second = self.board["copy_image_for_review"]("photos/b.png", scratch, max_bytes=100, max_total_bytes=100, max_files=1)
+        self.assertEqual(second.read_bytes(), b"b" * 60)
+        second.unlink()
+
+        real_ntf = tempfile.NamedTemporaryFile
+
+        class CloseFailTempFile:
+            def __init__(self, *args, **kwargs):
+                self._inner = real_ntf(*args, **kwargs)
+                self.name = self._inner.name
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def write(self, data):
+                return self._inner.write(data)
+
+            def __exit__(self, exc_type, exc, tb):
+                self._inner.__exit__(exc_type, exc, tb)
+                raise OSError("simulated close failure")
+
+        with mock.patch.object(self.board["tempfile"], "NamedTemporaryFile", side_effect=CloseFailTempFile):
+            with self.assertRaises(OSError):
+                self.board["copy_image_for_review"]("photos/a.png", scratch)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+        @contextmanager
+        def growing_source(_root, _rel):
+            stream = io.BytesIO(b"x" * 80)
+            stream.fileno = lambda: 0
+            yield stream
+
+        fake_stat = mock.Mock(st_size=10)
+        with mock.patch.dict(self.board, {"open_regular": growing_source}), \
+             mock.patch.object(os, "fstat", return_value=fake_stat):
+            with self.assertRaises(ValueError):
+                self.board["copy_image_for_review"]("photos/a.png", scratch, max_bytes=50)
+        self.assertEqual(list(scratch.iterdir()), [])
