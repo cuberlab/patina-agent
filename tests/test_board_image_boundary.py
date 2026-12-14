@@ -128,17 +128,19 @@ class BoardImageBoundaryTests(unittest.TestCase):
         def tracked_run(cmd, *args, **kwargs):
             stdin_file = kwargs.get("stdin")
             offset = os.lseek(stdin_file.fileno(), 0, os.SEEK_CUR) if stdin_file is not None else None
-            calls.append((cmd, kwargs, offset))
+            staged = [(p.name, os.readlink(p) if p.is_symlink() else None) for p in Path(cmd[-1]).parent.iterdir()]
+            calls.append((cmd, kwargs, offset, staged))
             return real_run(cmd, *args, **kwargs)
 
-        with mock.patch.object(self.board["tempfile"], "TemporaryDirectory", side_effect=AssertionError("must not stage temp dir")), \
-             mock.patch.object(self.board["subprocess"], "run", side_effect=tracked_run):
+        with mock.patch.object(self.board["subprocess"], "run", side_effect=tracked_run):
             result = self.board["notes"]("b123456789abc")
 
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0][-1], "/dev/fd/0")
+        # ImageIO 靠副檔名認 NEF 這類 RAW：交給它的路徑要帶原副檔名，內容來自已開啟的描述符，暫存資料夾裡沒有檔案內容
+        self.assertEqual(calls[0][3], [("image.bmp", "/dev/fd/0")])
         self.assertIsNotNone(calls[0][1].get("stdin"))
         self.assertEqual(calls[0][2], 0)
+        self.assertFalse(Path(calls[0][0][-1]).parent.exists())
         self.assertEqual([n["px"] for n in result], [(2, 3), (1, 3)])
 
     def test_deeply_nested_malformed_board_does_not_block_other_boards(self):

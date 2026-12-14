@@ -592,7 +592,9 @@ def copy_image_for_review(rel, scratch, *, max_bytes=MAX_REVIEW_IMAGE_BYTES,
 
 def image_size(rel):
     """原圖的像素寬高（照 EXIF 方向轉正），和 Patina 一樣。讀不到回 None。
-    JPEG、PNG、GIF 自己讀；其他格式用 ImageIO 直接從同一個已開啟描述符讀，不複製暫存檔。"""
+    JPEG、PNG、GIF 自己讀；其他格式用 ImageIO 直接從同一個已開啟描述符讀，不複製暫存檔。
+    ImageIO 靠副檔名認 NEF 這類 TIFF 系 RAW（少了會當成 TIFF，讀到內嵌縮圖的尺寸），
+    所以交給它的是帶原副檔名、指到 /dev/fd/0 的捷徑；暫存資料夾裡只有這個捷徑，沒有檔案內容。"""
     try:
         with open_regular(VAULT, rel) as f:
             head = f.read(26)
@@ -606,8 +608,11 @@ def image_size(rel):
                 if size:
                     return size
             os.lseek(f.fileno(), 0, os.SEEK_SET)
-            result = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, "/dev/fd/0"],
-                                    stdin=f, capture_output=True, text=True, timeout=30)
+            with tempfile.TemporaryDirectory(prefix="patina-image-") as scratch:
+                alias = os.path.join(scratch, "image" + Path(rel).suffix)
+                os.symlink("/dev/fd/0", alias)
+                result = subprocess.run(["osascript", "-l", "JavaScript", "-e", IMAGEIO_JS, alias],
+                                        stdin=f, capture_output=True, text=True, timeout=30)
     except (OSError, ValueError, struct.error, subprocess.TimeoutExpired):
         return None
     out = result.stdout.split()
