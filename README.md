@@ -1034,7 +1034,7 @@ Syncthing 這個資料夾的「忽略模式」（資料夾根目錄的 `.stignor
 
 - `(?d)` 讓 Syncthing 刪資料夾時可以順便刪掉這些檔，不會卡住。
 - 不要寫 `.*`、`*`、`.patina`、`/.patina` 這類會擋到 `.patina/` 的規則。圖庫放在更大的 Syncthing 資料夾裡也一樣（例如同步整個 `~/Sync`，圖庫是裡面的 `Patina`）。
-- `.stignore` 不會在裝置之間同步，每台都要設。
+- `.stignore` 不會在裝置之間同步，每台 Mac 都要設。iPhone 版不用手動設，加入圖庫時會嘗試清除舊規則。
 - Patina 0.2.4 起打開圖庫時會檢查；擋到 `.patina/` 會跳錯誤提示，並寫進 `.patina/log/errors-<主機>.jsonl`。
 
 ## 同步衝突
@@ -1042,7 +1042,7 @@ Syncthing 這個資料夾的「忽略模式」（資料夾根目錄的 `.stignor
 圖庫用 Syncthing 在多台電腦同步時，兩邊離線時改了同一份檔案，會多一份名稱含 `.sync-conflict-` 的副本（例如 `.patina/meta/2025/IMG_0001.jpg.sync-conflict-20261104-083000-ABCDEFG.json`）。
 
 - **側檔的副本**（`.patina/meta/`、`.patina/removed/` 底下）：Patina 0.2.4 起打開圖庫、偵測到變動時會自動合併：標籤取聯集，描述、網址、評分取 `updated_at` 比較新的那份（沒有 `updated_at` 就看側檔的修改時間），被蓋掉的值寫進 `.patina/log/`。agent 不要自己合併或刪掉。`check()` 列出來時，請使用者打開 Patina（0.2.4 以上）讓它合併，再跑一次 `check()`；還在就告訴使用者是哪幾份。
-- **board 的副本**（`.patina/boards/` 底下）：Patina 0.3.0 起也會自動合併，逐個元素取 `updated_at` 比較新的，回覆取聯集。agent 不要自己合併或刪掉；`.patina/removed/boards/` 的副本 Patina 不動，告訴使用者。
+- **board 的副本**（`.patina/boards/` 底下）：Patina 0.3.0 起也會自動合併，逐個元素取 `updated_at` 比較新的，回覆取聯集。agent 不要自己合併或刪掉；`.patina/removed/boards/` 的副本 Patina 不動，告訴使用者。合併時停放在 `.patina/boards/`、檔名以 `.recovery` 結尾的副本也不要刪，裡面可能有還沒合併的內容。
 - **照片、影片本身的副本**：Patina 不會自動處理（不知道哪個才對）。告訴使用者是哪幾份，讓使用者決定留哪個。
 
 ## iPhone 配對
