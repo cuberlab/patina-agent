@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -130,6 +131,8 @@ class BoardImageBoundaryTests(unittest.TestCase):
             offset = os.lseek(stdin_file.fileno(), 0, os.SEEK_CUR) if stdin_file is not None else None
             staged = [(p.name, os.readlink(p) if p.is_symlink() else None) for p in Path(cmd[-1]).parent.iterdir()]
             calls.append((cmd, kwargs, offset, staged))
+            if shutil.which("osascript") is None:  # Linux 沒有 ImageIO：回它在 macOS 對這張圖印的「寬 高 方向」
+                return subprocess.CompletedProcess(cmd, 0, stdout="4 6 1\n", stderr="")
             return real_run(cmd, *args, **kwargs)
 
         with mock.patch.object(self.board["subprocess"], "run", side_effect=tracked_run):
