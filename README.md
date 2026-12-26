@@ -25,7 +25,7 @@ Patina 是一個 Mac 圖庫 app，照片、影片和字體可以放在一起整�
 3. **不寫 `fingerprint`**：新建側檔不寫，改既有側檔時原樣保留；寫錯、缺少或檔案換過，Patina 0.2.2 起都會自己重算蓋掉。`format`、`source` 也原樣保留。
 4. **改名、搬檔時，檔案和側檔一起搬**；資料夾改名或搬移時，`.patina/meta/` 底下對應的資料夾一起搬。
 5. **`.patina/log/` 只讀**：不改、不刪、不新增紀錄檔。
-6. **不動 `.patina/vault.json` 與 `.patina/removed/`**：`vault.json` 的 id 是圖庫身分；`removed/` 是丟進垃圾桶的檔案的側檔，檔案放回來時靠它接回。
+6. **不動 `.patina/vault.json` 與 `.patina/removed/`**：`vault.json` 的 id 是圖庫身分。`removed/` 保存刪除後的側檔，接回條件見[圖庫格式的側檔段落](docs/vault-format.md#側檔)。
 7. **刪檔案或資料夾請使用者在 Patina app 裡做**：會進 macOS 垃圾桶，可以復原，側檔移到 `.patina/removed/`。
 8. **色票、尺寸、片長這類從檔案算得出來的資料不寫進側檔**，app 自己算。
 9. **不要自己處理衝突副本（名稱含 `.sync-conflict-`）**：側檔的副本 Patina 0.2.4 起會自動合併；照片、影片本身的副本告訴使用者，不要自己挑一份刪掉。
@@ -355,7 +355,7 @@ EOF
 - **標籤**：去頭尾空白、去掉空的、去重複，保留第一次出現的順序；新加的放在最後。分大小寫：`Cat` 和 `cat` 是兩個標籤。
 - **描述、網址**：去頭尾空白。
 - **評分**：0 到 5 的整數，0 是沒評分。
-- **全部空了**：描述、標籤、網址、評分都是空的，而且沒有 `source`，就刪掉側檔（app 也這樣做）；有 `source` 就留著，寫回空的欄位。
+- **全部空了**：照[側檔的刪除規則](docs/vault-format.md#側檔)處理。保留有 `source` 的側檔時，寫回空的欄位。
 - **原子寫入**：用側檔工具從圖庫開啟目錄，暫存檔與改名都透過同一個目錄描述符。工具不跟隨圖庫內的符號連結。
 - **`updated_by`、`updated_at`**：`updated_by` 寫自己的名字；`updated_at` 寫 UTC 的 `YYYY-MM-DDTHH:MM:SSZ`，例如 `2026-11-04T08:00:00Z`。
 
@@ -413,7 +413,7 @@ Patina 0.3.0 起，每個圖庫可以有好幾個 board：一張無限大的畫�
 - 每個元素都有 `id`（`e` 加 12 個小寫十六進位字元）、`z`（大的在上面）、`created_at`、`updated_at`、`updated_by`。
 - `replies` 一則一個物件：`id`（`r` 開頭）、`by`、`at`、`status`（`done` 已改、`skip` 沒改、`note` 只回話）、`text`。沒有回覆的標籤就是還沒處理的。
 - `removed` 是拿掉的元素的墓碑：`id`、`at`，標籤多 `n`。Patina 合併同步衝突時靠它，標籤編號也靠它不重用。
-- 圖檔不見時元素留著（畫成灰框加檔名）。在 Patina 裡改名、搬檔時 board 的 `path` 跟著改；用 `move()`、`move_folder()` 或在 Finder 搬的，Patina 開著時（或下次打開圖庫時）用 `fingerprint` 接回。
+- 缺圖的顯示方式見[圖庫格式的 Boards 段落](docs/vault-format.md#boards)。在 Patina 裡改名、搬檔時 board 的 `path` 跟著改；用 `move()`、`move_folder()` 或在 Finder 搬的，Patina 開著時（或下次打開圖庫時）用 `fingerprint` 接回。
 - 時間是 UTC、到秒，寫法同側檔。
 
 ### 座標
@@ -1034,7 +1034,7 @@ Syncthing 這個資料夾的「忽略模式」（資料夾根目錄的 `.stignor
 
 - `(?d)` 讓 Syncthing 刪資料夾時可以順便刪掉這些檔，不會卡住。
 - 不要寫 `.*`、`*`、`.patina`、`/.patina` 這類會擋到 `.patina/` 的規則。圖庫放在更大的 Syncthing 資料夾裡也一樣（例如同步整個 `~/Sync`，圖庫是裡面的 `Patina`）。
-- `.stignore` 不會在裝置之間同步，每台 Mac 都要設。iPhone 版不用手動設，加入圖庫時會嘗試清除舊規則。
+- `.stignore` 不會在裝置之間同步，每台 Mac 都要設。iPhone 版的設定方式見[圖庫格式的 Syncthing 設定](docs/vault-format.md#syncthing-設定)。
 - Patina 0.2.4 起打開圖庫時會檢查；擋到 `.patina/` 會跳錯誤提示，並寫進 `.patina/log/errors-<主機>.jsonl`。
 
 ## 同步衝突
@@ -1042,7 +1042,7 @@ Syncthing 這個資料夾的「忽略模式」（資料夾根目錄的 `.stignor
 圖庫用 Syncthing 在多台電腦同步時，兩邊離線時改了同一份檔案，會多一份名稱含 `.sync-conflict-` 的副本（例如 `.patina/meta/2025/IMG_0001.jpg.sync-conflict-20261104-083000-ABCDEFG.json`）。
 
 - **側檔的副本**（`.patina/meta/`、`.patina/removed/` 底下）：Patina 0.2.4 起打開圖庫、偵測到變動時會自動合併：標籤取聯集，描述、網址、評分取 `updated_at` 比較新的那份（沒有 `updated_at` 就看側檔的修改時間），被蓋掉的值寫進 `.patina/log/`。agent 不要自己合併或刪掉。`check()` 列出來時，請使用者打開 Patina（0.2.4 以上）讓它合併，再跑一次 `check()`；還在就告訴使用者是哪幾份。
-- **board 的副本**（`.patina/boards/` 底下）：Patina 0.3.0 起也會自動合併，逐個元素取 `updated_at` 比較新的，回覆取聯集。agent 不要自己合併或刪掉；`.patina/removed/boards/` 的副本 Patina 不動，告訴使用者。合併時停放在 `.patina/boards/`、檔名以 `.recovery` 結尾的副本也不要刪，裡面可能有還沒合併的內容。
+- **board 的副本**（`.patina/boards/` 底下）：Patina 0.3.0 起也會自動合併，逐個元素取 `updated_at` 比較新的，回覆取聯集。agent 不要自己合併或刪掉；`.patina/removed/boards/` 的副本 Patina 不動，告訴使用者。`.recovery` 停放檔見[圖庫格式的保留規則](docs/vault-format.md#boards)。
 - **照片、影片本身的副本**：Patina 不會自動處理（不知道哪個才對）。告訴使用者是哪幾份，讓使用者決定留哪個。
 
 ## iPhone 配對

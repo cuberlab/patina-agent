@@ -10,8 +10,8 @@ Patina 把任何資料夾當成圖庫打開。照片、影片、字體就是資�
 |---|---|
 | `<圖庫>/**` | 照片、影片、字體本身。資料夾就是分類。名稱就是檔名，改名就是改檔案。 |
 | `.patina/vault.json` | `{"format": 1, "id": "<uuid>", "created_at": "..."}` |
-| `.patina/meta/<相對路徑>.json` | 一個檔案一份側檔，路徑跟著檔案。例如 `2025/Kruje/A.jpg` → `.patina/meta/2025/Kruje/A.jpg.json`。沒有任何整理資料、也沒有 `source` 的檔案沒有側檔（見「側檔」）。 |
-| `.patina/removed/<相對路徑>.json` | 刪除檔案後留下的側檔（Mac 從 Patina 丟進垃圾桶，含刪除資料夾時裡面的所有檔案；iPhone 直接刪掉檔案）。同一路徑的舊側檔還在時，新的檔名在 `.json` 前加 `~` 和 8 個十六進位字元。檔案放回後會自動接回，條件見「側檔」。 |
+| `.patina/meta/<相對路徑>.json` | 一個檔案一份側檔，路徑跟著檔案。例如 `2025/Kruje/A.jpg` → `.patina/meta/2025/Kruje/A.jpg.json`。保留或刪除的條件見[側檔](#側檔)。 |
+| `.patina/removed/<相對路徑>.json` | 刪除檔案後留下的側檔。Mac 會把檔案丟進垃圾桶，包含刪除資料夾時裡面的檔案。iPhone 直接刪除檔案。同一路徑的舊側檔還在時，新的檔名在 `.json` 前加 `~` 和 8 個十六進位字元。接回條件見[側檔](#側檔)。 |
 | `.patina/boards/<id>.json` | 一個 board 一個檔（見「Boards」）。 |
 | `.patina/removed/boards/<id>.json` | 刪掉的 board，可以在 app 裡還原。 |
 | `.patina/log/<年-月>-<主機>.jsonl` | 每次寫入的紀錄：時間、誰、做了什麼、改前改後。每台電腦寫自己的檔，Syncthing 不會衝突。 |
@@ -43,9 +43,10 @@ Patina 把任何資料夾當成圖庫打開。照片、影片、字體就是資�
 }
 ```
 
-- `description`、`tags`、`url`、`rating`（0–5）是使用者資料。Patina 存檔時這些全部是空的、也沒有 `source`，就刪掉側檔；有 `source` 的側檔留著。
-- `fingerprint` 是檔案大小加上頭尾各 64 KB 的 SHA-256（重疊的部分只算一次），Patina 自己算：Mac app 打開圖庫和偵測到變動時會替有對應檔案的側檔補上缺的、校正對不上的（只改這個欄位）。iPhone 在存整理資料時寫入指紋，不替沒改的側檔補。外部直接寫側檔時不用寫這個欄位，寫了也會被校正。檔案在 Finder 被改名或搬走時，Patina 用它把側檔接回新位置。
-- `trashed_fingerprint` 只出現在 `.patina/removed/`。Mac 丟進垃圾桶時，側檔原本沒有 `fingerprint` 才另外記下被刪檔案的指紋，供「復原」認原檔。自動接回時只用它比對在 Finder 放回原路徑的檔案。復原或接回時 Patina 把它改記成 `fingerprint`。
+- `description`、`tags`、`url`、`rating`（0–5）是使用者資料，評分 0 代表沒有評分。Patina 存檔時這些全空且沒有 `source` 才刪掉側檔。有 `source` 就保留側檔。
+- `fingerprint` 存檔案大小與頭尾各 64 KiB 的 SHA-256（重疊的部分只算一次）。外部直接寫側檔時可以省略。Mac app 打開圖庫或偵測到變動時，會替有對應檔案的側檔補上或校正指紋，只改這個欄位。iPhone 在存整理資料時寫入指紋，未改的側檔維持原狀。
+- 在 Finder 改名、搬到圖庫內的新位置或放回圖庫時，Mac app 用 `fingerprint` 接回側檔。目的檔須沒有側檔且能確認是原檔。`.patina/meta/` 裡的孤兒側檔僅在目的檔指紋唯一且搬移或改名紀錄一致指向它時，才會和目的側檔合併。無法確認原檔時會保留原側檔，可用 README 的 [`check()`](../README.md#改完確認) 查找不到檔案的側檔。
+- `trashed_fingerprint` 只出現在 `.patina/removed/`。Mac 丟進垃圾桶時，側檔原本沒有 `fingerprint` 才另外記下被刪檔案的指紋，供「復原」辨認原檔。Mac app 自動接回時，只用它比對在 Finder 放回原路徑的檔案，且須符合上述接回條件。復原或接回時 Patina 把它改記成 `fingerprint`。
 - 上面以外的欄位，Patina 改寫側檔時不保留。
 - 寫側檔要整份原子寫入（先寫暫存檔再改名）。
 - 色票、尺寸、片長這類從檔案算得出來的資料不存側檔，app 自己放快取。
@@ -94,9 +95,9 @@ board 是一張無限大的畫布：放圖庫裡的圖、文字、線、標籤�
 - 在 Patina 裡改名、搬移檔案或資料夾時，所有 board 的 `path` 跟著改；在 Finder 搬的，app 打開圖庫和偵測到變動時用指紋接回（沒有指紋的圖順便補上）。檔案丟垃圾桶時元素留著。
 - 紀錄（`.patina/log/`，`path` 是 `.patina/boards/<id>.json`）：`board-new`、`board-rename`、`board-delete`、`board-restore`、`board-add`（放圖）、`board-remove`（拿掉，`elements` 是拿掉的元素）、`board-reply`、`board-relink`（路徑跟著改）、`merge-conflict`，也可能看到 `board-text`、`board-line`、`board-label`、`board-move`、`board-edit`。app 的手繪線、移動、改字不逐筆記。
 - 貼上的圖存成圖庫根目錄的一般檔案，檔名 `貼上 2026-11-24 14.31.08.png`（當地時間，撞名加編號）。TIFF 先轉成 PNG，其他格式的原始資料不重新編碼。
-- 畫布與匯出以圖庫內的一般檔案為來源。遇到符號連結或失效的路徑時保留元素，畫成缺圖的灰框。
+- 畫布與匯出以圖庫內的一般檔案為來源。遇到符號連結或失效的路徑時保留元素，畫成缺圖的灰框並顯示檔名。
 - 兩台裝置都改了同一個 board 留下的 `.sync-conflict-` 副本，app 打開圖庫和偵測到變動時逐元素自動合併：同 id 的元素取 `updated_at` 比較新的，回覆照 `id` 取聯集，標籤編號撞號時比較晚建立的改成下一個空號。`.patina/removed/boards/` 的副本不動。
-- 合併時副本會先改名停放在 `.patina/boards/`，檔名以 `.recovery` 結尾，確認合併結果寫進主檔（或刪掉的那份）後 Patina 才刪。看到 `.recovery` 檔不要刪，裡面可能有還沒合併的內容。
+- 清理已合併的副本時，Patina 會先改名停放在 `.patina/boards/`，檔名以 `.recovery` 結尾。確認主檔或 `.patina/removed/boards/` 的封存檔仍有合併結果，才刪除停放的副本。看到 `.recovery` 檔不要刪，裡面可能有還沒合併的內容。
 
 直接寫 board 檔時：
 
@@ -116,6 +117,6 @@ board 是一張無限大的畫布：放圖庫裡的圖、文字、線、標籤�
 ## 給 agent
 
 - 改名、搬檔時檔案和側檔一起搬；寫描述、標籤的做法見 [README](../README.md)。
-- 在 Finder 搬檔案也可以，Patina 開著時（或下次打開圖庫時）會自己接回側檔。
+- 在 Finder 搬檔案也可以，Mac app 開著時或下次打開圖庫時會嘗試接回，條件見[側檔](#側檔)。
 - 不要改照片或影片檔本身的內容（不寫 EXIF／IPTC），備份用 MD5 驗證。
 - 讀標籤、回覆、在 board 上放圖、加文字、標籤、畫線的做法見 [README「Boards」](../README.md#boards)。
