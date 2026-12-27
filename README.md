@@ -391,7 +391,7 @@ Patina 0.3.0 起，每個圖庫可以有好幾個 board：一張無限大的畫�
 {
   "created_at": "2026-11-24T06:52:00Z",
   "elements": [
-    {"created_at":"2026-11-24T06:52:00Z","fingerprint":{"sha256_edges":"c6f4b8ab…6424d9cde","size":934125},"h":320,"id":"e4aabaa9f3087","path":"2025/旅行/IMG_0001.jpg","type":"image","updated_at":"2026-11-24T06:52:00Z","updated_by":"user","w":479.77,"x":0,"y":0,"z":1},
+    {"created_at":"2026-11-24T06:52:00Z","fingerprint":{"sha256_edges":"01234567…89abcde","size":1000000},"h":320,"id":"e4aabaa9f3087","path":"2025/旅行/IMG_0001.jpg","type":"image","updated_at":"2026-11-24T06:52:00Z","updated_by":"user","w":479.77,"x":0,"y":0,"z":1},
     {"by":"user","color":"orange","created_at":"2026-11-24T06:53:00Z","id":"e107b97b9d358","n":1,"on":"e4aabaa9f3087","replies":[{"at":"2026-11-24T07:10:00Z","by":"agent","id":"r5c1e0a9b7d24","status":"done","text":"改成 2:3 了"}],"text":"拱的比例","type":"label","updated_at":"2026-11-24T06:53:00Z","updated_by":"user","x":0.488281,"y":0.270864,"z":2}
   ],
   "format": 1,
