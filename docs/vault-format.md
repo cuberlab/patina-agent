@@ -10,7 +10,7 @@ Patina 把任何資料夾當成圖庫打開。照片、影片、字體就是資�
 |---|---|
 | `<圖庫>/**` | 照片、影片、字體本身。資料夾就是分類。名稱就是檔名，改名就是改檔案。 |
 | `.patina/vault.json` | `{"format": 1, "id": "<uuid>", "created_at": "..."}` |
-| `.patina/meta/<相對路徑>.json` | 一個檔案一份側檔，路徑跟著檔案。例如 `2025/Kruje/A.jpg` → `.patina/meta/2025/Kruje/A.jpg.json`。保留或刪除的條件見[側檔](#側檔)。 |
+| `.patina/meta/<相對路徑>.json` | 一個檔案一份側檔，路徑跟著檔案。例如 `2025/旅行/A.jpg` → `.patina/meta/2025/旅行/A.jpg.json`。保留或刪除的條件見[側檔](#側檔)。 |
 | `.patina/removed/<相對路徑>.json` | 刪除檔案後留下的側檔。Mac 會把檔案丟進垃圾桶，包含刪除資料夾時裡面的檔案。iPhone 直接刪除檔案。同一路徑的舊側檔還在時，新的檔名在 `.json` 前加 `~` 和 8 個十六進位字元。接回條件見[側檔](#側檔)。 |
 | `.patina/boards/<id>.json` | 一個 board 一個檔（見「Boards」）。 |
 | `.patina/removed/boards/<id>.json` | 刪掉的 board，可以在 app 裡還原。 |
@@ -33,11 +33,11 @@ Patina 把任何資料夾當成圖庫打開。照片、影片、字體就是資�
 {
   "format": 1,
   "description": "從陰暗拱門內看向城堡庭院。",
-  "tags": ["阿爾巴尼亞", "拱門"],
+  "tags": ["城堡", "拱門"],
   "url": "",
   "rating": 0,
-  "source": {"eagle": "MPPS9SYI7KGB6"},
-  "fingerprint": {"size": 1016085, "sha256_edges": "…"},
+  "source": {"eagle": "EXAMPLE000001"},
+  "fingerprint": {"size": 1000000, "sha256_edges": "…"},
   "updated_at": "2026-11-03T15:00:00Z",
   "updated_by": "claude"
 }
@@ -59,12 +59,12 @@ board 是一張無限大的畫布：放圖庫裡的圖、文字、線、標籤�
 {
   "format": 1,
   "id": "b3f9c2a7d1e4f",
-  "name": "Kruje 石造建築",
+  "name": "石造建築",
   "created_at": "2026-11-24T06:52:00Z",
   "updated_at": "2026-11-24T06:52:00Z",
   "updated_by": "user",
   "elements": [
-    {"id":"e1a2b3c4d5e6f","type":"image","path":"2025/Kruje/A.jpg","fingerprint":{"size":1016085,"sha256_edges":"…"},"x":504,"y":320,"w":288,"h":192,"z":3,"created_at":"…","updated_at":"…","updated_by":"user"},
+    {"id":"e1a2b3c4d5e6f","type":"image","path":"2025/旅行/A.jpg","fingerprint":{"size":1000000,"sha256_edges":"…"},"x":504,"y":320,"w":288,"h":192,"z":3,"created_at":"…","updated_at":"…","updated_by":"user"},
     {"id":"e…","type":"text","text":"石牆的做法","x":836,"y":548,"size":15,"color":"gray","z":9,"created_at":"…","updated_at":"…","updated_by":"user"},
     {"id":"e…","type":"stroke","points":[[0.71,0.58],[0.69,0.42]],"color":"orange","arrow":true,"on":"e1a2b3c4d5e6f","z":10,"created_at":"…","updated_at":"…","updated_by":"user"},
     {"id":"e…","type":"label","n":3,"text":"拱的比例","x":0.49,"y":0.27,"on":"e1a2b3c4d5e6f","color":"orange","by":"user","replies":[{"id":"r…","by":"claude","at":"…","status":"done","text":"改成 2:3 了"}],"z":11,"created_at":"…","updated_at":"…","updated_by":"user"}

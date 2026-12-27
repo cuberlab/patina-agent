@@ -59,10 +59,10 @@ Patina 是一個 Mac 圖庫 app，照片、影片和字體可以放在一起整�
 ```json
 {
   "description": "從拱門內看向庭院。",
-  "fingerprint": {"sha256_edges": "7496dc3a…5f34f80", "size": 1016085},
+  "fingerprint": {"sha256_edges": "01234567…89abcde", "size": 1000000},
   "format": 1,
   "rating": 4,
-  "source": {"eagle": "MPPS9SYI7KGB6"},
+  "source": {"eagle": "EXAMPLE000001"},
   "tags": ["拱門", "城堡", "庭院"],
   "updated_at": "2026-11-04T08:00:00Z",
   "updated_by": "app",
